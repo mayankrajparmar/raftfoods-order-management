@@ -2,8 +2,12 @@
 
 An order management feature for a food delivery app: browse the menu, build a cart, check out with delivery details, and watch the order move through the kitchen in real time over WebSockets.
 
-- **Live app:** _(add your Vercel URL after deploying)_
-- **API:** _(add your Render URL after deploying)_
+- **Live app:** https://raftfoods.onrender.com
+- **API:** https://raftfoods-api.onrender.com
+
+> Both run on Render's free tier, which suspends a service after a period of
+> inactivity. The first load after a quiet spell can take up to a minute while
+> the API wakes; the UI says so rather than leaving you on a silent spinner.
 
 ---
 
@@ -31,7 +35,7 @@ An order management feature for a food delivery app: browse the menu, build a ca
 │  CartContext (state)     │      Socket.io (status pushes)     │  OrderStore (state machine)
 │  useOrderSocket (live)   │                                    │  Zod validation          │
 └──────────────────────────┘                                    └──────────────────────────┘
-        Vercel / Netlify                                                   Render
+        Render (static site)                                        Render (web service)
 ```
 
 Two deployable units, one repository. The frontend is a static bundle; the backend is a long-lived Node process, because a real WebSocket connection needs one.
@@ -89,7 +93,7 @@ Open http://localhost:5173, add something to the cart, and check out. The order 
 
 ```bash
 cd server && npm test    # 29 tests — API, CRUD, security, state machine
-cd client && npm test    # 38 tests — cart, form, menu, quantity stepper, status rail, cancel
+cd client && npm test    # 44 tests — cart, form, menu, quantity stepper, status rail, cancel
 ```
 
 **Server coverage:**
@@ -201,29 +205,67 @@ The tracking page fetches once over REST for the initial paint, then relies enti
 
 ## Deployment
 
-### Backend → Render
+Both services are defined in [`render.yaml`](render.yaml) at the repository
+root, so the whole stack comes up from a single Render Blueprint.
 
-1. Push this repo to GitHub.
-2. On Render: **New → Web Service**, connect the repo.
-3. **Root Directory:** `server` · **Build:** `npm install && npm run build` · **Start:** `npm start`
-4. Deploy, then copy the service URL (e.g. `https://order-management-api.onrender.com`).
+### One-click (Blueprint)
 
-Render's free tier sleeps after inactivity, so the first request after a pause takes a few seconds to wake.
+1. Push the repo to GitHub.
+2. Render: **New + → Blueprint**, select the repo.
+3. Render reads `render.yaml` and creates both services: `raftfoods-api`
+   (Node web service, `rootDir: server`) and `raftfoods` (static site,
+   `rootDir: client`).
+4. It prompts for the two `sync: false` variables. Neither URL exists yet, so
+   deploy first and set them in step 5.
+5. Once both services are live, set:
+   - on `raftfoods-api` → `ALLOWED_ORIGINS` = the client URL
+   - on `raftfoods` → `VITE_API_URL` = the API URL
 
-> **Why not Vercel for the API?** Vercel and Netlify functions are serverless and stateless — they can't hold an open WebSocket or keep an in-memory store alive between invocations. The real-time requirement needs a persistent process, which is what Render (or Railway/Fly.io) provides.
+   then redeploy the client with **Clear build cache & deploy**.
 
-### Frontend → Vercel
+### Manual, if you prefer the dashboard
 
-1. **New Project**, same repo.
-2. **Root Directory:** `client` (Vercel detects Vite automatically).
-3. Add environment variable `VITE_API_URL` = your Render URL.
-4. Deploy.
+| | API | Client |
+| --- | --- | --- |
+| Type | Web Service | Static Site |
+| Root Directory | `server` | `client` |
+| Build | `npm install && npm run build` | `npm install && npm run build` |
+| Start / Publish | `npm start` | `dist` |
+| Health check | `/api/health` | — |
 
-`vercel.json` rewrites all routes to `index.html` so deep links like `/track/ord_abc123` work on refresh. `public/_redirects` does the same for Netlify.
+The static site also needs a rewrite rule — source `/*`, destination
+`/index.html`, action **Rewrite** — so a hard refresh on `/track/ord_abc123`
+serves the app instead of a 404. Render does not read the Netlify-style
+`public/_redirects` file; `render.yaml` declares this rule for you.
 
-### After deploying
+### Two things that will catch you out
 
-Set `ALLOWED_ORIGINS` on Render to your Vercel URL (comma-separated if you have more than one). Both the REST API and the Socket.io server read from it, so one variable locks down both transports. Without it, the server falls back to localhost only.
+**`ALLOWED_ORIGINS` is an exact string match.** No trailing slash, and the
+scheme has to match. `https://raftfoods.onrender.com/` fails where
+`https://raftfoods.onrender.com` succeeds. Get it wrong and every browser
+request dies at the CORS preflight with a 403 while `curl` still works
+perfectly, because `curl` sends no `Origin` header. Multiple origins are
+comma-separated. One variable covers both REST and Socket.io, so the two
+transports can never drift apart.
+
+**`VITE_API_URL` is baked in at build time,** not read at runtime. Changing it
+requires a rebuild — a restart alone leaves the old value compiled into the
+bundle.
+
+Verify a deployment with:
+
+```bash
+curl -i -X OPTIONS   -H "Origin: https://raftfoods.onrender.com"   -H "Access-Control-Request-Method: GET"   https://raftfoods-api.onrender.com/api/menu
+```
+
+A `204` with `Access-Control-Allow-Origin` echoing your origin means CORS is
+correct. A `403` means `ALLOWED_ORIGINS` does not match.
+
+> **Why not Vercel or Netlify for the API?** Their functions are serverless and
+> stateless — they cannot hold an open WebSocket or keep an in-memory store
+> alive between invocations. The real-time requirement needs a persistent
+> process. The client is a static bundle and would deploy happily to either;
+> `vercel.json` and `public/_redirects` are kept so it can.
 
 ## Project structure
 
@@ -241,27 +283,29 @@ order-management/
 │   │   │   ├── MenuItemCard.tsx
 │   │   │   └── StatusRail.tsx         # Live progress rail
 │   │   ├── context/CartContext.tsx    # Cart state + derived totals
-│   │   ├── hooks/useOrderSocket.ts    # REST hydrate → socket subscribe
+│   │   ├── hooks/
+│   │   │   ├── useOrderSocket.ts      # REST hydrate → socket subscribe
+│   │   │   └── useSlowLoad.ts         # Cold-start messaging
 │   │   ├── pages/
 │   │   │   ├── MenuPage.tsx
 │   │   │   ├── CheckoutPage.tsx
 │   │   │   └── OrderTrackingPage.tsx
 │   │   ├── styles/                    # tokens.css → global.css → app.css
 │   │   └── types/index.ts
-│   └── vercel.json
-└── server/
-    ├── src/
-    │   ├── app.ts                     # App factory (takes a store — testable)
-    │   ├── index.ts                   # HTTP server + socket wiring
-    │   ├── data/menu.ts               # Seed menu
-    │   ├── middleware/security.ts     # CORS allowlist, rate limits
-    │   ├── routes/{menu,orders}.ts
-    │   ├── sockets/orderSocket.ts     # Store events → socket rooms
-    │   ├── store/orderStore.ts        # State machine + EventEmitter
-    │   ├── types.ts
-    │   └── validation/schemas.ts      # Zod schemas
-    ├── tests/
-    └── render.yaml
+│   └── vercel.json                    # SPA rewrite, if deploying to Vercel
+├── server/
+│   ├── src/
+│   │   ├── app.ts                     # App factory (takes a store — testable)
+│   │   ├── index.ts                   # HTTP server + socket wiring
+│   │   ├── data/menu.ts               # Seed menu
+│   │   ├── middleware/security.ts     # CORS allowlist, rate limits
+│   │   ├── routes/{menu,orders}.ts
+│   │   ├── sockets/orderSocket.ts     # Store events → socket rooms
+│   │   ├── store/orderStore.ts        # State machine + EventEmitter
+│   │   ├── types.ts
+│   │   └── validation/schemas.ts      # Zod schemas
+│   └── tests/
+└── render.yaml                        # Blueprint: both services, read from root
 ```
 
 ## Design notes
@@ -274,7 +318,7 @@ Accessibility basics are in place: keyboard focus is visible, quantity controls 
 
 **Deliberate scope decisions:**
 
-- **In-memory storage** — the brief allows it, and the store interface is a clean seam for a real database later. Data resets on restart.
+- **In-memory storage** — the brief allows it, and the store interface is a clean seam for a real database later. Orders reset on restart, which on Render's free tier includes waking from sleep, so a tracking link shared hours earlier may no longer resolve.
 - **Simulated kitchen** — a timer advances status every 6 seconds. In production this would be driven by staff actions hitting `PATCH /api/orders/:id/status`, which already exists and is tested.
 - **No auth** — out of scope for the brief. Order IDs are random, but anyone with an ID can view that order.
 - **Cancellation is a delete, not a status** — `DELETE /api/orders/:id` removes the order rather than adding a `cancelled` state. This keeps `ORDER_STATUS_SEQUENCE` a clean linear progression that drives both the API and the UI rail. A production system would soft-delete for audit and refund reasons.
