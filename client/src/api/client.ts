@@ -16,10 +16,15 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
+  // Content-Type is only sent when there is a body to describe. Attaching it
+  // to a bodyless GET would disqualify the request from being a CORS "simple
+  // request", forcing the browser into an extra preflight round-trip before
+  // every read.
+  const headers: HeadersInit = init?.body
+    ? { "Content-Type": "application/json", ...init?.headers }
+    : { ...init?.headers };
+
+  const res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
 
   // 204 responses carry no body, so parsing them as JSON would throw.
   if (res.status === 204) {
