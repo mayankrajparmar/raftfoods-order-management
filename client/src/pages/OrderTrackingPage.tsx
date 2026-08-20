@@ -2,14 +2,22 @@ import { Link, useParams } from "react-router-dom";
 import { useOrderSocket } from "../hooks/useOrderSocket";
 import { StatusRail } from "../components/StatusRail";
 import { CancelOrderButton } from "../components/CancelOrderButton";
+import { useSlowLoad } from "../hooks/useSlowLoad";
 import { ORDER_STATUS_LABELS } from "../types";
 
 export function OrderTrackingPage() {
   const { orderId } = useParams<{ orderId: string }>();
   const { order, loading, error, isLive } = useOrderSocket(orderId);
+  const wakingUp = useSlowLoad(loading);
 
   if (loading) {
-    return <p className="state-message">Finding your ticket...</p>;
+    return (
+      <p className="state-message">
+        {wakingUp
+          ? "Waking up the kitchen - the API sleeps on free hosting, so this first load can take up to a minute."
+          : "Finding your ticket..."}
+      </p>
+    );
   }
 
   if (error || !order) {

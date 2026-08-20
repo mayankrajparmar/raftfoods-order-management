@@ -3,12 +3,14 @@ import type { MenuItem } from "../types";
 import { api, ApiError } from "../api/client";
 import { useCart } from "../context/CartContext";
 import { MenuGrid } from "../components/MenuGrid";
+import { useSlowLoad } from "../hooks/useSlowLoad";
 
 export function MenuPage() {
   const [items, setItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { lines, addItem, decrementItem } = useCart();
+  const wakingUp = useSlowLoad(loading);
 
   // Menu cards need to know what's already in the cart so they can render a
   // stepper instead of "Add to cart". A lookup map keeps that O(1) per card.
@@ -38,7 +40,13 @@ export function MenuPage() {
         </p>
       </section>
 
-      {loading && <p className="state-message">Loading the board...</p>}
+      {loading && (
+        <p className="state-message">
+          {wakingUp
+            ? "Waking up the kitchen - the API sleeps on free hosting, so this first load can take up to a minute."
+            : "Loading the board..."}
+        </p>
+      )}
       {error && <p className="state-message">{error}</p>}
       {!loading && !error && (
         <MenuGrid
