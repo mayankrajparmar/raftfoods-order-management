@@ -1,0 +1,48 @@
+# Render Blueprint - deploys the API and the client together.
+#
+# Blueprints are only read from the repository root, and each service sets
+# its own rootDir because this repo holds two projects.
+#
+# ALLOWED_ORIGINS and VITE_API_URL are declared with `sync: false` so Render
+# prompts for them at deploy time: each one needs the other service's URL,
+# which does not exist until the first deploy has run. Set them once both
+# services are up, then redeploy.
+services:
+  # ---------- REST API + Socket.io ----------
+  # A persistent web service rather than a serverless function: Socket.io
+  # holds open connections and the order store lives in memory, neither of
+  # which survives a function invocation.
+  - type: web
+    name: raftfoods-api
+    runtime: node
+    rootDir: server
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Comma-separated, no trailing slashes - matched exactly against the
+      # browser's Origin header.
+      - key: ALLOWED_ORIGINS
+        sync: false
+
+  # ---------- Static client ----------
+  - type: web
+    name: raftfoods
+    runtime: static
+    rootDir: client
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    # SPA rewrite: /track/:orderId must serve index.html rather than 404 on
+    # a hard refresh.
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      # Baked in at build time by Vite - changing it needs a rebuild, not a
+      # restart.
+      - key: VITE_API_URL
+        sync: false
